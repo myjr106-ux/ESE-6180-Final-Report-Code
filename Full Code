@@ -1,6 +1,7 @@
 import numpy as np
 import matplotlib.pyplot as plt
 
+#Variables
 init_height = 2
 alpha = 10
 r = 0.75
@@ -32,6 +33,7 @@ def expert(z, delta,db=True):
       out = -Kp_plus*(H - H_star) + (1-r)*z
     return out
 
+#Roll out trajectories
 z_unforced = z_max
 z_expert = z_max
 unforced_traj = np.zeros(100)
@@ -53,6 +55,7 @@ for i in range(99):
     expert_height = expert_dynamics**2/(2*g)
     expert_traj[i+1] = expert_height
 
+#Check expert
 plt.figure()
 plt.plot(time,unforced_traj,label="Unforced")
 plt.plot(time,expert_traj,label="Expert")
@@ -61,14 +64,13 @@ plt.xlabel("Bounce Step")
 plt.ylabel("Height")
 plt.show()
 
+#Evaluate learned policy accuracy with sigmoid
 def sigmoid(x):
     return 1.0 / (1.0 + np.exp(-np.clip(x, -50, 50)))
-
 
 def rise_policy(H, K):
     z = np.sqrt(2 * g * np.maximum(H, 0))
     return (1-r)*z + K*(H_star - H - delta)
-
 
 def fall_policy(H, K):
     z = np.sqrt(2 * g * np.maximum(H, 0))
@@ -94,6 +96,7 @@ expert_actions = np.array([
 
 learned_actions = learned_policy(H_test, Kp_minus, Kp_plus, alpha)
 
+#Compare expert/learned policies
 plt.figure()
 plt.plot(H_test, expert_actions, label="Expert")
 plt.plot(H_test, learned_actions, label="Learned")
@@ -103,7 +106,7 @@ plt.legend()
 plt.grid()
 plt.show()
 
-#Train
+#Train learner
 rng = np.random.default_rng(42)
 
 H_data = rng.uniform(0.05, 2.0, 500)
@@ -125,7 +128,7 @@ from scipy.optimize import minimize
 
 from scipy.optimize import minimize_scalar
 
-#LOSS
+#Minimize loss
 def training_loss(params):
     K_rise, K_fall, alpha = params
     total_loss = 0.0
@@ -166,6 +169,8 @@ print("Learned K_fall:", K_fall_learned)
 print("Learned alpha:", alpha_learned)
 
 u_pred = learned_policy(H_test, K_rise_learned, K_fall_learned, alpha_learned)
+
+#Evaluate VIMP
 def calculate_vimp(H_data, u_data, params):
     K_rise, K_fall, alpha = params
     losses = []
@@ -208,7 +213,6 @@ plt.legend()
 plt.grid()
 plt.show()
 plt.figure()
-plt.scatter(H_test, abs(u_pred-u_test), label="Error Magnitude")
 plt.scatter(H_test, u_pred-u_test, label="Error")
 plt.xlabel("Height")
 plt.ylabel("Control impulse")
@@ -244,6 +248,8 @@ z_min = np.sqrt(2*g*0.05)
 
 rho = max(
     abs(1 - Kp_minus*z_min/g),
+    abs(1 - Kp_minus*z_star/g),
+    abs(1 - Kp_plus*z_star/g),
     abs(1 - Kp_plus*z_max/g)
 )
 
@@ -254,3 +260,33 @@ if rho < 1:
     print("E_k <=", bound)
 else:
     print("No strict contraction guarantee on this domain.")
+
+#Roll out learned trajectory
+def learned(z,):
+  H = z**2/(2*g)
+
+  if H < (H_star):
+    out = K_rise_learned*(H_star - H) + (1-r)*z
+  else:
+    out = -K_fall_learned*(H - H_star) + (1-r)*z
+  return out
+
+z_learned = z_max
+learned_traj = np.zeros(100)
+learned_traj[0] = init_height
+
+for i in range(99):
+
+    policy = learned(z_learned)
+    learned_dynamics = r*z_learned + policy
+    z_learned = learned_dynamics
+    learned_height = learned_dynamics**2/(2*g)
+    learned_traj[i+1] = learned_height
+
+#Check learner against expert
+plt.figure()
+plt.plot(time,learned_traj-expert_traj,label="Error")
+plt.legend()
+plt.xlabel("Bounce Step")
+plt.ylabel("Height")
+plt.show()
