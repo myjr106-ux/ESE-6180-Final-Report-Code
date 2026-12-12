@@ -1,0 +1,256 @@
+import numpy as np
+import matplotlib.pyplot as plt
+
+init_height = 2
+alpha = 10
+r = 0.75
+g = 9.81
+delta = 0.0
+H_star = 1
+z_star = np.sqrt(2*g*H_star)
+z_max = np.sqrt(2*init_height*g)
+Kp_minus = 2.5
+Kp_plus = 2
+eps = 0.25
+
+def expert(z, delta,db=True):
+  H = z**2/(2*g)
+
+  if db == True:
+    if H < (H_star - delta):
+      out = Kp_minus*(H_star - H - delta) + (1-r)*z
+    elif H > (H_star + delta):
+      out = -Kp_plus*(H - H_star - delta) + (1-r)*z
+    else:
+      out = (1-r)*z
+    return out
+
+  else:
+    if H < (H_star):
+      out = Kp_minus*(H_star - H) + (1-r)*z
+    else:
+      out = -Kp_plus*(H - H_star) + (1-r)*z
+    return out
+
+z_unforced = z_max
+z_expert = z_max
+unforced_traj = np.zeros(100)
+expert_traj = np.zeros(100)
+expert_traj[0] = init_height
+unforced_traj[0] = init_height
+time = np.linspace(0,99,100)
+
+for i in range(99):
+
+    unforced_dynamics = r*z_unforced
+    z_unforced = unforced_dynamics
+    unforced_height = unforced_dynamics**2/(2*g)
+    unforced_traj[i+1] = unforced_height
+
+    policy = expert(z_expert, delta, db=False)
+    expert_dynamics = r*z_expert + policy
+    z_expert = expert_dynamics
+    expert_height = expert_dynamics**2/(2*g)
+    expert_traj[i+1] = expert_height
+
+plt.figure()
+plt.plot(time,unforced_traj,label="Unforced")
+plt.plot(time,expert_traj,label="Expert")
+plt.legend()
+plt.xlabel("Bounce Step")
+plt.ylabel("Height")
+plt.show()
+
+def sigmoid(x):
+    return 1.0 / (1.0 + np.exp(-np.clip(x, -50, 50)))
+
+
+def rise_policy(H, K):
+    z = np.sqrt(2 * g * np.maximum(H, 0))
+    return (1-r)*z + K*(H_star - H - delta)
+
+
+def fall_policy(H, K):
+    z = np.sqrt(2 * g * np.maximum(H, 0))
+    return (1-r)*z - K*(H - H_star - delta)
+
+def implicit_policy(H, K_rise, K_fall, lam):
+    pi_rise = rise_policy(H, K_rise)
+    pi_fall = fall_policy(H, K_fall)
+
+    return (1-lam)*pi_fall + lam*pi_rise
+
+def learned_policy(H, K_rise, K_fall, alpha):
+    lam = sigmoid(alpha * (H_star - H))
+
+    return implicit_policy(H, K_rise, K_fall, lam)
+
+H_test = np.linspace(0.05, 2.0, 300)
+
+expert_actions = np.array([
+    expert(np.sqrt(2*g*H), delta, db=False)
+    for H in H_test
+])
+
+learned_actions = learned_policy(H_test, Kp_minus, Kp_plus, alpha)
+
+plt.figure()
+plt.plot(H_test, expert_actions, label="Expert")
+plt.plot(H_test, learned_actions, label="Learned")
+plt.xlabel("Height")
+plt.ylabel("Control impulse")
+plt.legend()
+plt.grid()
+plt.show()
+
+#Train
+rng = np.random.default_rng(42)
+
+H_data = rng.uniform(0.05, 2.0, 500)
+
+u_data = np.array([
+    expert(np.sqrt(2*g*H), delta, db=False)
+    for H in H_data
+])
+
+indices = rng.permutation(len(H_data))
+
+train_idx = indices[:350]
+test_idx = indices[350:]
+
+H_train, u_train = H_data[train_idx], u_data[train_idx]
+H_test, u_test = H_data[test_idx], u_data[test_idx]
+
+from scipy.optimize import minimize
+
+from scipy.optimize import minimize_scalar
+
+#LOSS
+def training_loss(params):
+    K_rise, K_fall, alpha = params
+    total_loss = 0.0
+
+    for H, u in zip(H_train, u_train):
+        lam_target = sigmoid(alpha * (H_star - H))
+
+        def vimp_loss(lam):
+            prediction = implicit_policy(
+                H, K_rise, K_fall, lam
+            )
+
+            return (
+                (u - prediction)**2
+                + (1/eps)*(lam - lam_target)**2
+            )
+
+        result = minimize_scalar(
+            vimp_loss,
+            bounds=(0, 1),
+            method='bounded'
+        )
+
+        total_loss += result.fun
+
+    return total_loss / len(H_train)
+
+result = minimize(
+    training_loss,
+    x0=[1.0, 1.0, 10.0],
+    bounds=[(0.01, 10.0), (0.01, 10.0), (0.1, 100.0)]
+)
+
+K_rise_learned, K_fall_learned, alpha_learned = result.x
+
+print("Learned K_rise:", K_rise_learned)
+print("Learned K_fall:", K_fall_learned)
+print("Learned alpha:", alpha_learned)
+
+u_pred = learned_policy(H_test, K_rise_learned, K_fall_learned, alpha_learned)
+def calculate_vimp(H_data, u_data, params):
+    K_rise, K_fall, alpha = params
+    losses = []
+
+    for H, u in zip(H_data, u_data):
+        lam_target = sigmoid(alpha * (H_star - H))
+
+        def vimp_loss(lam):
+            prediction = implicit_policy(
+                H, K_rise, K_fall, lam
+            )
+            return (
+                (u - prediction)**2
+                + (1/eps)*(lam - lam_target)**2
+            )
+
+        result = minimize_scalar(
+            vimp_loss,
+            bounds=(0, 1),
+            method='bounded'
+        )
+        losses.append(result.fun)
+
+    return np.array(losses)
+
+
+test_vimp = calculate_vimp(
+    H_test, u_test, result.x
+)
+
+print("Test VIMP risk:", np.mean(test_vimp))
+print("Maximum test VIMP loss:", np.max(test_vimp))
+
+plt.figure()
+plt.scatter(H_test, u_test, label="Expert")
+plt.scatter(H_test, u_pred, label="Learned")
+plt.xlabel("Height")
+plt.ylabel("Control impulse")
+plt.legend()
+plt.grid()
+plt.show()
+plt.figure()
+plt.scatter(H_test, abs(u_pred-u_test), label="Error Magnitude")
+plt.scatter(H_test, u_pred-u_test, label="Error")
+plt.xlabel("Height")
+plt.ylabel("Control impulse")
+plt.legend()
+plt.grid()
+plt.show()
+
+if K_rise_learned >= K_fall_learned:
+  const = K_rise_learned*z_max/g
+else:
+  const = K_fall_learned*z_max/g
+print("Kz/g = ", const)
+
+# QG constant
+d_max = abs(K_rise_learned - K_fall_learned)
+mu = 2/(1 + eps*d_max**2)
+
+print("d_max =", d_max)
+print("mu =", mu)
+
+# Uniform VIMP-based action error bound
+u_bar = 2.58
+h_bar = 1
+
+D0 = np.sqrt(
+    (2/mu)*(4*u_bar**2 + h_bar/eps)
+)
+
+print("D0 =", D0)
+
+# Expert contraction factor over H in [0.05, 2]
+z_min = np.sqrt(2*g*0.05)
+
+rho = max(
+    abs(1 - Kp_minus*z_min/g),
+    abs(1 - Kp_plus*z_max/g)
+)
+
+print("rho =", rho)
+
+if rho < 1:
+    bound = D0/(1-rho)
+    print("E_k <=", bound)
+else:
+    print("No strict contraction guarantee on this domain.")
