@@ -234,7 +234,7 @@ print("d_max =", d_max)
 print("mu =", mu)
 
 # Uniform VIMP-based action error bound
-u_bar = 2.58
+u_bar = u_bar = max(abs(expert(np.sqrt(2*g*h), delta, db=False)) for h in np.linspace(0.05, 2.0, 2000))
 h_bar = 1
 
 D0 = np.sqrt(
@@ -261,32 +261,32 @@ if rho < 1:
 else:
     print("No strict contraction guarantee on this domain.")
 
-#Roll out learned trajectory
-def learned(z,):
-  H = z**2/(2*g)
-
-  if H < (H_star):
-    out = K_rise_learned*(H_star - H) + (1-r)*z
-  else:
-    out = -K_fall_learned*(H - H_star) + (1-r)*z
-  return out
-
-z_learned = z_max
+# Roll out learned trajectory
+z_learned = np.sqrt(2*g*init_height)
 learned_traj = np.zeros(100)
 learned_traj[0] = init_height
 
 for i in range(99):
+    H_current = z_learned**2 / (2*g)
+    u = learned_policy(H_current, K_rise_learned, K_fall_learned, alpha_learned)
+    z_learned = r*z_learned + u
+    learned_traj[i+1] = z_learned**2 / (2*g)
 
-    policy = learned(z_learned)
-    learned_dynamics = r*z_learned + policy
-    z_learned = learned_dynamics
-    learned_height = learned_dynamics**2/(2*g)
-    learned_traj[i+1] = learned_height
-
-#Check learner against expert
+# Check learner against expert
 plt.figure()
-plt.plot(time,learned_traj-expert_traj,label="Error")
+plt.plot(time, learned_traj - expert_traj, label="Learned - expert")
 plt.legend()
 plt.xlabel("Bounce Step")
-plt.ylabel("Height")
+plt.ylabel("Height error (m)")
 plt.show()
+
+#Known expert check
+H = np.linspace(0.05, 2.0, 200001)
+z = np.sqrt(2*g*H)
+u_l = learned_policy(H, K_rise_learned, K_fall_learned, alpha_learned)
+u_e = np.array([expert(v, delta, db=False) for v in z])
+print(np.max(np.abs(np.gradient(r*z + u_l, z))), np.max(np.abs(u_l - u_e)))
+
+F_hat = r*z + u_l
+print(F_hat.min(), F_hat.max(), z.min(), z.max())
+print(np.max(np.abs(np.sqrt(2*g*learned_traj) - np.sqrt(2*g*expert_traj))))
